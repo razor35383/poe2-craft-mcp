@@ -38,10 +38,14 @@ func ParseRarity(s string) (Rarity, error) {
 type Item struct {
 	Rarity Rarity
 	Mods   []*PoolMod
+	// stuck is set when an essence could not be applied because its mod's
+	// group was already on the item. The essence is not consumed and later
+	// steps leave the item alone: the craft is blocked.
+	stuck bool
 }
 
 func (it Item) clone() Item {
-	return Item{Rarity: it.Rarity, Mods: append([]*PoolMod(nil), it.Mods...)}
+	return Item{Rarity: it.Rarity, Mods: append([]*PoolMod(nil), it.Mods...), stuck: it.stuck}
 }
 
 func (it Item) key() string {
@@ -50,7 +54,11 @@ func (it Item) key() string {
 		ids[i] = m.Mod.ID
 	}
 	sort.Strings(ids)
-	return it.Rarity.String() + "|" + strings.Join(ids, ",")
+	k := it.Rarity.String() + "|" + strings.Join(ids, ",")
+	if it.stuck {
+		k += "|stuck"
+	}
+	return k
 }
 
 func (it Item) counts() (p, s int) {
@@ -184,6 +192,20 @@ func precheck(c *Currency, p *Pool, it Item) (Rarity, int, error) {
 			return 0, 0, fmt.Errorf("%s needs a normal item, item is %s", c.Name, it.Rarity)
 		}
 		return Rare, 4, nil
+	case kEssence:
+		if it.Rarity != Magic {
+			hint := ""
+			if it.Rarity == Normal {
+				hint = "; add a transmute step first"
+			}
+			return 0, 0, fmt.Errorf("%s needs a magic item, item is %s%s", c.Name, it.Rarity, hint)
+		}
+		return Rare, 1, nil
+	case kPerfectEssence:
+		if it.Rarity != Rare {
+			return 0, 0, fmt.Errorf("%s needs a rare item, item is %s; add a regal or alchemy step first", c.Name, it.Rarity)
+		}
+		return Rare, 1, nil
 	}
 	return 0, 0, fmt.Errorf("unsupported currency %s", c.Name)
 }
@@ -193,6 +215,12 @@ var errTooBig = errors.New("outcome tree too large for exact enumeration")
 // applyExact returns every outcome of using c on it, or errTooBig when there
 // would be more than budget of them.
 func (p *Pool) applyExact(c *Currency, it Item, budget int) ([]outcome, error) {
+	if it.stuck {
+		return []outcome{{1, it}}, nil
+	}
+	if c.IsEssence() {
+		return p.essenceExact(c, it)
+	}
 	r, adds, err := precheck(c, p, it)
 	if err != nil {
 		return nil, err
@@ -235,8 +263,19 @@ func (p *Pool) applyExact(c *Currency, it Item, budget int) ([]outcome, error) {
 	return cur, nil
 }
 
-// applySample uses c on it once, at random.
+// applySample uses c on it once, at random. A stuck item stays as it is.
 func (p *Pool) applySample(c *Currency, it Item, rng *rand.Rand) (Item, error) {
+	if it.stuck {
+		return it, nil
+	}
+	if c.IsEssence() {
+		return p.essenceSample(c, it, rng)
+	}
+	return p.orbSample(c, it, rng)
+}
+
+// orbSample uses orb c on it once, at random.
+func (p *Pool) orbSample(c *Currency, it Item, rng *rand.Rand) (Item, error) {
 	r, adds, err := precheck(c, p, it)
 	if err != nil {
 		return it, err
@@ -327,7 +366,7 @@ func (p *Pool) slotCheck(start Item, steps []*Currency, ts []resolvedTarget) err
 		switch c.kind {
 		case kTransmute, kAugment:
 			r = Magic
-		case kRegal, kAlchemy, kExalt, kChaos:
+		case kRegal, kAlchemy, kExalt, kChaos, kEssence, kPerfectEssence:
 			r = Rare
 		}
 	}
@@ -336,7 +375,7 @@ func (p *Pool) slotCheck(start Item, steps []*Currency, ts []resolvedTarget) err
 	for _, t := range ts {
 		pre, suf := false, false
 		for id := range t.ids {
-			if p.ByID[id].Prefix {
+			if p.mod(id).Prefix {
 				pre = true
 			} else {
 				suf = true
@@ -364,6 +403,25 @@ type ChanceResult struct {
 	Iterations       int          `json:"iterations,omitempty"`
 	StdErr           float64      `json:"std_err,omitempty"`
 	PerTarget        []TargetProb `json:"per_target"`
+	// EssenceBlocked is the chance that an essence could not be applied
+	// because its mod's group was already on the item.
+	EssenceBlocked float64 `json:"essence_blocked_probability,omitempty"`
+	// StepUsed[i] is the chance that step i is really used: the item is not
+	// blocked by an essence at or before step i (a blocked essence is not
+	// consumed and later steps are skipped). 1 for every step without
+	// essences.
+	StepUsed []float64 `json:"-"`
+}
+
+// PerSuccess returns how many of each currency of steps one success costs
+// on average: ExpectedAttempts times the chance each step is used. steps
+// must be the steps the result was computed for.
+func (r *ChanceResult) PerSuccess(steps []*Currency) map[string]float64 {
+	out := map[string]float64{}
+	for i, c := range steps {
+		out[c.Key] += r.ExpectedAttempts * r.StepUsed[i]
+	}
+	return out
 }
 
 // TargetProb is the chance of one target alone.
@@ -387,13 +445,14 @@ func (p *Pool) Chance(start Item, steps []*Currency, targets []Target, iteration
 	if err := p.slotCheck(start, steps, ts); err != nil {
 		return nil, err
 	}
-	dist, exact, err := p.exactDist(start, steps)
+	dist, stuck, exact, err := p.exactDist(start, steps)
 	if err != nil {
 		return nil, err
 	}
 	var res *ChanceResult
 	if exact {
 		res = exactChance(dist, ts)
+		res.StepUsed = usedFromStuck(stuck)
 	} else if res, err = p.monteCarloChance(start, steps, ts, iterations, seed); err != nil {
 		return nil, err
 	}
@@ -403,16 +462,32 @@ func (p *Pool) Chance(start Item, steps []*Currency, targets []Target, iteration
 	return res, nil
 }
 
-// exactDist enumerates every outcome of the steps. ok is false when the
+// exactDist enumerates every outcome of the steps. stuck[i] is the chance
+// that the item is blocked by an essence after step i. ok is false when the
 // outcome tree outgrows maxExactStates.
-func (p *Pool) exactDist(start Item, steps []*Currency) (dist []outcome, ok bool, err error) {
+func (p *Pool) exactDist(start Item, steps []*Currency) (dist []outcome, stuck []float64, ok bool, err error) {
 	dist = []outcome{{1, start.clone()}}
-	for _, c := range steps {
+	stuck = make([]float64, len(steps))
+	for i, c := range steps {
 		if dist, ok, err = p.exactStep(c, dist); err != nil || !ok {
-			return nil, ok, err
+			return nil, nil, ok, err
+		}
+		for _, o := range dist {
+			if o.it.stuck {
+				stuck[i] += o.p
+			}
 		}
 	}
-	return dist, true, nil
+	return dist, stuck, true, nil
+}
+
+// usedFromStuck turns per-step blocked chances into per-step use chances.
+func usedFromStuck(stuck []float64) []float64 {
+	used := make([]float64, len(stuck))
+	for i, b := range stuck {
+		used[i] = 1 - b
+	}
+	return used
 }
 
 // exactStep applies c to every outcome in dist and merges equal items,
@@ -448,6 +523,9 @@ func exactChance(dist []outcome, ts []resolvedTarget) *ChanceResult {
 	res := &ChanceResult{Method: "exact"}
 	per := make([]float64, len(ts))
 	for _, o := range dist {
+		if o.it.stuck {
+			res.EssenceBlocked += o.p
+		}
 		if satisfied(o.it, ts) {
 			res.Probability += o.p
 		}
@@ -467,14 +545,21 @@ func (p *Pool) monteCarloChance(start Item, steps []*Currency, ts []resolvedTarg
 	}
 	rng := newRNG(seed)
 	per := make([]float64, len(ts))
-	hits := 0
+	stuck := make([]float64, len(steps))
+	hits, blocked := 0, 0
 	for i := 0; i < iterations; i++ {
 		it := start.clone()
 		var err error
-		for _, c := range steps {
+		for j, c := range steps {
 			if it, err = p.applySample(c, it, rng); err != nil {
 				return nil, err
 			}
+			if it.stuck {
+				stuck[j]++
+			}
+		}
+		if it.stuck {
+			blocked++
 		}
 		if satisfied(it, ts) {
 			hits++
@@ -488,6 +573,11 @@ func (p *Pool) monteCarloChance(start Item, steps []*Currency, ts []resolvedTarg
 	n := float64(iterations)
 	res := &ChanceResult{Method: "monte_carlo", Iterations: iterations, Probability: float64(hits) / n}
 	res.StdErr = math.Sqrt(res.Probability * (1 - res.Probability) / n)
+	res.EssenceBlocked = float64(blocked) / n
+	for j := range stuck {
+		stuck[j] /= n
+	}
+	res.StepUsed = usedFromStuck(stuck)
 	for j := range per {
 		per[j] /= n
 	}
@@ -556,11 +646,13 @@ func (p *Pool) Simulate(start Item, steps []*Currency, spam *Currency, maxSpam i
 	var spamHits []int
 	hits := 0
 	for i := 0; i < iterations; i++ {
-		ok, spamUses, err := p.simulateRun(start, steps, spam, maxSpam, ts, rng, used)
+		ok, spamUses, blocked, err := p.simulateRun(start, steps, spam, maxSpam, ts, rng, used)
 		if err != nil {
 			return nil, err
 		}
 		switch {
+		case !ok && blocked != "":
+			fails["essence blocked: "+blocked+" already on item"]++
 		case ok && spam != nil:
 			spamHits = append(spamHits, spamUses)
 		case !ok && spam != nil:
@@ -576,9 +668,10 @@ func (p *Pool) Simulate(start Item, steps []*Currency, spam *Currency, maxSpam i
 }
 
 // simulateRun plays one run and adds the orbs it used to used. It reports
-// whether the targets were reached and how many spam uses that took (0 when
-// the steps alone reached them).
-func (p *Pool) simulateRun(start Item, steps []*Currency, spam *Currency, maxSpam int, ts []resolvedTarget, rng *rand.Rand, used map[string]float64) (bool, int, error) {
+// whether the targets were reached, how many spam uses that took (0 when the
+// steps alone reached them) and, when an essence blocked the run, the group
+// that blocked it. A blocked essence is not counted as used.
+func (p *Pool) simulateRun(start Item, steps []*Currency, spam *Currency, maxSpam int, ts []resolvedTarget, rng *rand.Rand, used map[string]float64) (bool, int, string, error) {
 	it := start.clone()
 	ok := satisfied(it, ts)
 	var err error
@@ -587,23 +680,29 @@ func (p *Pool) simulateRun(start Item, steps []*Currency, spam *Currency, maxSpa
 			break
 		}
 		if it, err = p.applySample(c, it, rng); err != nil {
-			return false, 0, err
+			return false, 0, "", err
+		}
+		ok = satisfied(it, ts)
+		if it.stuck {
+			return ok, 0, p.blockingGroup(it, c), nil
 		}
 		used[c.Key]++
-		ok = satisfied(it, ts)
 	}
 	if ok || spam == nil {
-		return ok, 0, nil
+		return ok, 0, "", nil
 	}
 	n := 0
 	for ; n < maxSpam && !ok; n++ {
 		if it, err = p.applySample(spam, it, rng); err != nil {
-			return false, 0, err
+			return false, 0, "", err
+		}
+		ok = satisfied(it, ts)
+		if it.stuck {
+			return ok, n, p.blockingGroup(it, spam), nil
 		}
 		used[spam.Key]++
-		ok = satisfied(it, ts)
 	}
-	return ok, n, nil
+	return ok, n, "", nil
 }
 
 func simSummary(iterations int, seed uint64, hits int, used map[string]float64, fails map[string]int, spamHits []int) *SimResult {

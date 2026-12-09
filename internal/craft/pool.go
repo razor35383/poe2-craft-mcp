@@ -31,11 +31,17 @@ type Pool struct {
 	MaxP   int                   // affix limits for rare items
 	MaxS   int
 	groups map[string]int // group name -> dense index, for fast conflict checks
+	// extra holds mods outside the random pool that bound essences add
+	// (essence-only mods). They are never candidates of an orb.
+	extra map[string]*PoolMod
+	// bound marks mods some bound essence adds; they count for targets even
+	// above the item level, because the essence ignores it.
+	bound map[string]bool
 }
 
 // BuildPool computes the pool for base b at ilvl.
 func BuildPool(s *data.Store, w *data.Weights, b *data.Base, ilvl int) *Pool {
-	p := &Pool{Base: b, ILvl: ilvl, ByID: map[string]*PoolMod{}, ByType: map[string][]*PoolMod{}, MaxP: 3, MaxS: 3, groups: map[string]int{}}
+	p := &Pool{Base: b, ILvl: ilvl, ByID: map[string]*PoolMod{}, ByType: map[string][]*PoolMod{}, MaxP: 3, MaxS: 3, groups: map[string]int{}, extra: map[string]*PoolMod{}}
 	if strings.Contains(b.Class, "Jewel") {
 		p.MaxP, p.MaxS = 2, 2
 	}
@@ -110,15 +116,47 @@ func (p *Pool) TiersOf(name string) []*PoolMod {
 	return out
 }
 
-// Types lists the distinct types in the pool, for error messages.
+// extrasOf returns the essence-only mods of a type (matched like TiersOf).
+func (p *Pool) extrasOf(name string) []*PoolMod {
+	n := strings.ToLower(name)
+	var out []*PoolMod
+	for _, pm := range p.extra {
+		match := strings.ToLower(pm.Mod.Type) == n
+		for _, g := range pm.Mod.Groups {
+			match = match || strings.ToLower(g) == n
+		}
+		if match {
+			out = append(out, pm)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Mod.ID < out[j].Mod.ID })
+	return out
+}
+
+// mod returns a pool or essence-only mod by id.
+func (p *Pool) mod(id string) *PoolMod {
+	if pm, ok := p.ByID[id]; ok {
+		return pm
+	}
+	return p.extra[id]
+}
+
+// Types lists the distinct types in the pool (and essence-only mods), for
+// error messages.
 func (p *Pool) Types() []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, pm := range p.All {
+	add := func(pm *PoolMod) {
 		if !seen[pm.Mod.Type] {
 			seen[pm.Mod.Type] = true
 			out = append(out, pm.Mod.Type)
 		}
+	}
+	for _, pm := range p.All {
+		add(pm)
+	}
+	for _, pm := range p.extra {
+		add(pm)
 	}
 	sort.Strings(out)
 	return out
@@ -141,25 +179,26 @@ func (p *Pool) resolveTargets(ts []Target) ([]resolvedTarget, error) {
 	var out []resolvedTarget
 	for _, t := range ts {
 		tiers := p.TiersOf(t.Type)
-		if len(tiers) == 0 {
+		extras := p.extrasOf(t.Type)
+		if len(tiers) == 0 && len(extras) == 0 {
 			return nil, fmt.Errorf("mod type %q cannot roll on %s; types that can: %s",
 				t.Type, p.Base.Name, strings.Join(p.Types(), ", "))
 		}
 		rt := resolvedTarget{Target: t, ids: map[string]bool{}}
-		bestEligible := 0
 		for _, pm := range tiers {
 			if t.MinTier > 0 && pm.Tier > t.MinTier {
 				continue
 			}
-			if !pm.Eligible {
-				continue
-			}
-			if pm.Weight <= 0 {
+			// A tier counts when it can roll at this item level or when a
+			// bound essence adds it (essences ignore the item level).
+			if (!pm.Eligible || pm.Weight <= 0) && !p.bound[pm.Mod.ID] {
 				continue
 			}
 			rt.ids[pm.Mod.ID] = true
-			if bestEligible == 0 || pm.Tier < bestEligible {
-				bestEligible = pm.Tier
+		}
+		for _, pm := range extras {
+			if extraMeetsTier(pm, tiers, t.MinTier) {
+				rt.ids[pm.Mod.ID] = true
 			}
 		}
 		if len(rt.ids) == 0 {
@@ -177,4 +216,23 @@ func (p *Pool) resolveTargets(ts []Target) ([]resolvedTarget, error) {
 		out = append(out, rt)
 	}
 	return out, nil
+}
+
+// extraMeetsTier reports whether an essence-only mod is as good as tier
+// minTier of its type: its level is at least that tier's level. Tiers of the
+// other affix kind are ignored; with no such tier any level counts.
+func extraMeetsTier(pm *PoolMod, tiers []*PoolMod, minTier int) bool {
+	if minTier <= 0 {
+		return true
+	}
+	var same []*PoolMod
+	for _, t := range tiers {
+		if t.Prefix == pm.Prefix {
+			same = append(same, t)
+		}
+	}
+	if len(same) == 0 || minTier > len(same) {
+		return true
+	}
+	return pm.Mod.Level >= same[minTier-1].Mod.Level
 }

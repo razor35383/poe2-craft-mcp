@@ -5,6 +5,7 @@ package prices
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -152,8 +153,21 @@ type exchangeOverview struct {
 	} `json:"items"`
 }
 
-// Currency returns the currency table for league ("" = current league).
+// Currency returns the currency table for league ("" = current league). Its
+// core rates give exalted and chaos per divine.
 func (c *Client) Currency(ctx context.Context, league string) (*Table, error) {
+	return c.overview(ctx, league, "Currency")
+}
+
+// Essences returns essence prices for league ("" = current league). Use the
+// rates of the Currency table to convert them.
+func (c *Client) Essences(ctx context.Context, league string) (*Table, error) {
+	return c.overview(ctx, league, "Essences")
+}
+
+// overview reads one exchange overview type for league, cached in memory by
+// league and type.
+func (c *Client) overview(ctx context.Context, league, typ string) (*Table, error) {
 	if league == "" {
 		ls, err := c.Leagues(ctx)
 		if err != nil {
@@ -164,20 +178,38 @@ func (c *Client) Currency(ctx context.Context, league string) (*Table, error) {
 		}
 		league = ls[0].ID
 	}
+	key := league + "|" + typ
 	c.mu.Lock()
-	if t, ok := c.tables[league]; ok && time.Since(t.FetchedAt) < priceTTL {
+	if t, ok := c.tables[key]; ok && time.Since(t.FetchedAt) < priceTTL {
 		c.mu.Unlock()
 		return t, nil
 	}
 	c.mu.Unlock()
 
-	b, fetched, err := get(ctx, "exchange/current/overview", url.Values{"league": {league}, "type": {"Currency"}})
+	b, fetched, err := get(ctx, "exchange/current/overview", url.Values{"league": {league}, "type": {typ}})
 	if err != nil {
 		return nil, err
 	}
+	t, err := parseOverview(b, league, fetched)
+	if errors.Is(err, errNoLines) {
+		return nil, fmt.Errorf("poe.ninja has no %s prices for league %q", strings.ToLower(typ), league)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s overview: %w", strings.ToLower(typ), err)
+	}
+	c.mu.Lock()
+	c.tables[key] = t
+	c.mu.Unlock()
+	return t, nil
+}
+
+var errNoLines = errors.New("overview has no price lines")
+
+// parseOverview turns an exchange overview body into a price table.
+func parseOverview(b []byte, league string, fetched time.Time) (*Table, error) {
 	var ov exchangeOverview
 	if err := json.Unmarshal(b, &ov); err != nil {
-		return nil, fmt.Errorf("currency overview: %w", err)
+		return nil, fmt.Errorf("parse: %w", err)
 	}
 	if ov.Core.Primary != "" && ov.Core.Primary != "divine" {
 		return nil, fmt.Errorf("poe.ninja primary currency is %q, expected divine", ov.Core.Primary)
@@ -197,10 +229,7 @@ func (c *Client) Currency(ctx context.Context, league string) (*Table, error) {
 	}
 	t.Divine["divine orb"] = 1
 	if len(ov.Lines) == 0 {
-		return nil, fmt.Errorf("poe.ninja has no currency prices for league %q", league)
+		return nil, errNoLines
 	}
-	c.mu.Lock()
-	c.tables[league] = t
-	c.mu.Unlock()
 	return t, nil
 }

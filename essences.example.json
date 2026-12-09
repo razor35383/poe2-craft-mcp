@@ -1,0 +1,15 @@
+{
+  "essences": {
+    "Greater Essence of the Body": {
+      "mods": {
+        "Boots": ["IncreasedLife7"],
+        "Focus": []
+      }
+    },
+    "Essence of the Infinite": {
+      "mods": {
+        "Amulet": ["<mod id from mod_pool or RePoE mods.json>"]
+      }
+    }
+  }
+}

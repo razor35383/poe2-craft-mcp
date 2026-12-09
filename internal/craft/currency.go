@@ -15,6 +15,8 @@ const (
 	kExalt
 	kChaos
 	kAlchemy
+	kEssence        // magic -> rare plus a guaranteed mod
+	kPerfectEssence // rare: remove a random mod, add a guaranteed mod
 )
 
 // Currency is one crafting orb.
@@ -22,29 +24,56 @@ type Currency struct {
 	Key      string // canonical key used in steps
 	Name     string // in-game name, also the poe.ninja name
 	MinLevel int    // minimum modifier level of the mod it adds (Greater/Perfect orbs)
+	Note     string // how an essence was bound to its mod, "" for orbs
 	kind     kind
+	// guaranteed is the mod an essence adds on the current base; nil for
+	// orbs and for essences not yet bound with Pool.BindEssences.
+	guaranteed *PoolMod
 }
+
+// IsEssence reports whether c is an essence.
+func (c *Currency) IsEssence() bool { return c.kind == kEssence || c.kind == kPerfectEssence }
+
+// Kind names what c does: "orb", "essence" (magic -> rare) or
+// "perfect_essence" (remove a random mod from a rare, add one).
+func (c *Currency) Kind() string {
+	switch c.kind {
+	case kEssence:
+		return "essence"
+	case kPerfectEssence:
+		return "perfect_essence"
+	case kTransmute, kAugment, kRegal, kExalt, kChaos, kAlchemy:
+	}
+	return "orb"
+}
+
+// Guaranteed returns the mod a bound essence adds, or nil.
+func (c *Currency) Guaranteed() *PoolMod { return c.guaranteed }
 
 // Minimum modifier levels of Greater/Perfect orbs. They are not in the game
 // data export; these values follow the 0.2+ patch notes and should be
 // checked in game after a patch.
 var currencies = []*Currency{
-	{"transmute", "Orb of Transmutation", 0, kTransmute},
-	{"greater_transmute", "Greater Orb of Transmutation", 55, kTransmute},
-	{"perfect_transmute", "Perfect Orb of Transmutation", 70, kTransmute},
-	{"augment", "Orb of Augmentation", 0, kAugment},
-	{"greater_augment", "Greater Orb of Augmentation", 55, kAugment},
-	{"perfect_augment", "Perfect Orb of Augmentation", 70, kAugment},
-	{"regal", "Regal Orb", 0, kRegal},
-	{"greater_regal", "Greater Regal Orb", 35, kRegal},
-	{"perfect_regal", "Perfect Regal Orb", 50, kRegal},
-	{"exalt", "Exalted Orb", 0, kExalt},
-	{"greater_exalt", "Greater Exalted Orb", 35, kExalt},
-	{"perfect_exalt", "Perfect Exalted Orb", 50, kExalt},
-	{"chaos", "Chaos Orb", 0, kChaos},
-	{"greater_chaos", "Greater Chaos Orb", 35, kChaos},
-	{"perfect_chaos", "Perfect Chaos Orb", 50, kChaos},
-	{"alchemy", "Orb of Alchemy", 0, kAlchemy},
+	orb("transmute", "Orb of Transmutation", 0, kTransmute),
+	orb("greater_transmute", "Greater Orb of Transmutation", 55, kTransmute),
+	orb("perfect_transmute", "Perfect Orb of Transmutation", 70, kTransmute),
+	orb("augment", "Orb of Augmentation", 0, kAugment),
+	orb("greater_augment", "Greater Orb of Augmentation", 55, kAugment),
+	orb("perfect_augment", "Perfect Orb of Augmentation", 70, kAugment),
+	orb("regal", "Regal Orb", 0, kRegal),
+	orb("greater_regal", "Greater Regal Orb", 35, kRegal),
+	orb("perfect_regal", "Perfect Regal Orb", 50, kRegal),
+	orb("exalt", "Exalted Orb", 0, kExalt),
+	orb("greater_exalt", "Greater Exalted Orb", 35, kExalt),
+	orb("perfect_exalt", "Perfect Exalted Orb", 50, kExalt),
+	orb("chaos", "Chaos Orb", 0, kChaos),
+	orb("greater_chaos", "Greater Chaos Orb", 35, kChaos),
+	orb("perfect_chaos", "Perfect Chaos Orb", 50, kChaos),
+	orb("alchemy", "Orb of Alchemy", 0, kAlchemy),
+}
+
+func orb(key, name string, minLevel int, k kind) *Currency {
+	return &Currency{Key: key, Name: name, MinLevel: minLevel, kind: k}
 }
 
 var aliases = map[string]string{
@@ -98,8 +127,14 @@ var Methods = map[string][]string{
 	"alchemy":         {"alchemy"},
 }
 
-// ExpandSteps turns a method name or step list into currencies.
+// ExpandSteps turns a method name or step list of orbs into currencies.
 func ExpandSteps(method string, steps []string) ([]*Currency, error) {
+	return ExpandStepsWith(nil, method, steps)
+}
+
+// ExpandStepsWith is ExpandSteps that also accepts the essences of cat.
+// Essences are not yet bound to a mod; see Pool.BindEssences.
+func ExpandStepsWith(cat *EssenceCatalog, method string, steps []string) ([]*Currency, error) {
 	if method != "" {
 		if len(steps) > 0 {
 			return nil, fmt.Errorf("give either method or steps, not both")
@@ -117,7 +152,7 @@ func ExpandSteps(method string, steps []string) ([]*Currency, error) {
 	}
 	var out []*Currency
 	for _, s := range steps {
-		c, err := LookupCurrency(s)
+		c, err := Resolve(cat, s)
 		if err != nil {
 			return nil, err
 		}

@@ -54,6 +54,17 @@ type Store struct {
 	Mods      map[string]*Mod
 	ItemMods  []*Mod // domain item, prefix or suffix, not essence-only
 	Bases     []*Base
+	// EssenceItems are the released essence currency items, sorted by name.
+	EssenceItems []*EssenceItem
+}
+
+// EssenceItem is an essence currency item as base_items.json describes it.
+// Its description tells what it does (magic -> rare, or remove and add on a
+// rare); the modifier it adds per item class comes from the essence table.
+type EssenceItem struct {
+	ID          string
+	Name        string
+	Description string // markup stripped, e.g. "Upgrades a Magic item to a Rare item, ..."
 }
 
 type rawMod struct {
@@ -75,6 +86,26 @@ type rawBase struct {
 	DropLevel    int      `json:"drop_level"`
 	Domain       string   `json:"domain"`
 	ReleaseState string   `json:"release_state"`
+	Properties   struct {
+		Description string `json:"description"`
+	} `json:"properties"`
+}
+
+// markup matches client text markup such as [ItemRarity|Magic].
+var markup = regexp.MustCompile(`\[(?:[^|\]]*\|)?([^\]]*)\]`)
+
+// essenceItem returns the essence described by r, or nil when r is not a
+// released essence currency item.
+func essenceItem(id string, r rawBase) *EssenceItem {
+	if r.ReleaseState != "released" || !strings.Contains(r.Class, "Currency") ||
+		!strings.HasPrefix(id, "Metadata/Items/Currency/Currency") || !strings.Contains(r.Name, "Essence") {
+		return nil
+	}
+	d := markup.ReplaceAllString(r.Properties.Description, "$1")
+	if d == "" {
+		return nil
+	}
+	return &EssenceItem{ID: id, Name: r.Name, Description: d}
 }
 
 const dataTTL = 24 * time.Hour
@@ -138,6 +169,10 @@ func Parse(modsJSON, basesJSON []byte) (*Store, error) {
 	}
 	sort.Slice(s.ItemMods, func(i, j int) bool { return s.ItemMods[i].ID < s.ItemMods[j].ID })
 	for id, r := range rb {
+		if e := essenceItem(id, r); e != nil {
+			s.EssenceItems = append(s.EssenceItems, e)
+			continue
+		}
 		if r.Domain != "item" || r.ReleaseState != "released" || r.Name == "" {
 			continue
 		}
@@ -147,6 +182,7 @@ func Parse(modsJSON, basesJSON []byte) (*Store, error) {
 		s.Bases = append(s.Bases, &Base{ID: id, Name: r.Name, Class: r.Class, Tags: r.Tags, DropLevel: r.DropLevel})
 	}
 	sort.Slice(s.Bases, func(i, j int) bool { return s.Bases[i].ID < s.Bases[j].ID })
+	sort.Slice(s.EssenceItems, func(i, j int) bool { return s.EssenceItems[i].Name < s.EssenceItems[j].Name })
 	return s, nil
 }
 
