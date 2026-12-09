@@ -1,0 +1,15 @@
+{
+  "level_brackets": [
+    { "min_level": 0,  "weight": 1000 },
+    { "min_level": 45, "weight": 700 },
+    { "min_level": 60, "weight": 400 },
+    { "min_level": 75, "weight": 200 },
+    { "min_level": 82, "weight": 100 }
+  ],
+  "type_multipliers": {
+    "MovementVelocity": 1.0
+  },
+  "mods": {
+    "MovementVelocity6": 100
+  }
+}

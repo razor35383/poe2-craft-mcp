@@ -1,0 +1,4 @@
+*.exe
+*.tmp
+/poe2-craft-mcp
+weights.json
