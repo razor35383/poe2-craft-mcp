@@ -16,8 +16,12 @@
 - **Essence of the Infinite, Essence of Delirium, Essence of the Abyss**: нет в таблице, возвращается «not supported yet». Нужно разобрать, что они дают.
 - **Проверить в игре правила Perfect-эссенций**: какой мод удаляется при полном слоте, что происходит, если группа мода уже на предмете (сейчас — «заблокировано», предмет не меняется), коррумпируют ли предмет Hysteria/Horror/Insanity/Breach, зависит ли гарантированный мод от ilvl.
 - **Omen of Dextral/Sinistral Crystallisation**: Perfect/коррумпированная эссенция удаляет только суффикс/префикс.
-- **Omens**: Sinistral/Dextral (только префикс или только суффикс), Whittling, Homogenising, Catalysing и другие. Это модификаторы поведения орбов, они сильно меняют шансы.
-- **Orb of Annulment**: удалить случайный мод. Добавить легко, движок это уже умеет внутри chaos.
+- **Omens для annul**: Omen of Sinistral/Dextral Annulment (удаляет только префикс/суффикс), Omen of Greater Annulment (удаляет 2 мода), Omen of Light (удаляет только desecrated-мод). Точка расширения — `annulRemovable` в `internal/craft/annul.go`.
+- **Omens для chaos**: Omen of Whittling (удаляет мод с наименьшим уровнем), Omen of Sinistral/Dextral Erasure (удаляет только префикс/суффикс).
+- **Другие omens**: Homogenising, Catalysing и прочие. Это модификаторы поведения орбов, они сильно меняют шансы.
+- ~~**Orb of Annulment**: удалить случайный мод.~~ Сделано: орб `annul`, magic/rare, без оменов.
+- **Eldritch Orb of Annulment**: зависит от имплицитов Searing Exarch / Eater of Worlds, которых пока нет.
+- **Цели-исключения (`exclude`)**: моды, которых на предмете быть НЕ должно. Нужны для сценария «annul, пока X не уйдёт».
 - **Desecration / Abyss**: кости, desecrated-моды (домен `desecrated`), раскрытие мода.
 - **Fracturing Orb**: зафиксировать мод, чтобы chaos его не трогал.
 - **Vaal Orb и коррапт**, а также инфьюзеры 0.5 (Ancient Infuser, Vaal-инфьюзеры, Core Destabiliser, Architect's Orb) — нужно разобрать, что каждый делает.
@@ -30,6 +34,7 @@
 
 - **Цена базы.** Scouring в PoE2 нет, поэтому каждая попытка — новая база. Её цену приходится передавать вручную (`base_cost_ex`); нужно брать её из poe.ninja или трейда.
 - ~~**Цены эссенций.**~~ Сделано: `Essences` из poe.ninja.
+- **Цена Annulment Shard** (осколки орба), чтобы считать annul через осколки.
 - **Цены оменов, костей.** Эндпоинты poe.ninja (`Ritual`, `Abyss`) есть, но не подключены.
 - **Лига.** Сейчас на poe.ninja только Standard и Hardcore, цены Standard искажены. Когда выйдет временная лига, проверить, что она выбирается по умолчанию.
 - **Цена готового предмета на трейде**, чтобы сравнить «крафтить или купить». Это может делать трейд-поиск в pob-mcp.
@@ -43,6 +48,6 @@
 
 ## Техническое
 
-- Тесты для пакетов `data` и `prices`: парсинг, кеш, ETag.
+- Тесты для пакетов `data` и `prices`: парсинг уже покрыт (`internal/data/essences_test.go`, `parseOverview` в `internal/prices/ninja_test.go`). Осталось: дисковый кеш `internal/data/cache.go` (TTL 24 ч, старый кеш при ошибке сети) и ETag/If-None-Match → 304 в `prices.get`.
 - Скорость chaos-спама: 5000 прогонов по ~7800 орбов занимают около 17 секунд.
 - Проверка версии данных: предупреждать, если RePoE обновился после патча, а `weights.json` старый.

@@ -306,7 +306,7 @@ type craftIn struct {
 	ILvl        int            `json:"ilvl" jsonschema:"item level"`
 	Targets     []craft.Target `json:"targets" jsonschema:"wanted mods; all must be on the item"`
 	Method      string         `json:"method,omitempty" jsonschema:"shortcut: transmute, transmute_aug, trans_aug_regal, alchemy"`
-	Steps       []string       `json:"steps,omitempty" jsonschema:"orbs and essences in order instead of method, e.g. [transmute, augment, regal, exalt] or [transmute, Greater Essence of the Body, exalt]; Greater/Perfect orbs as greater_exalt, perfect_chaos; essences by in-game name, key or short form (greater body)"`
+	Steps       []string       `json:"steps,omitempty" jsonschema:"orbs and essences in order instead of method, e.g. [transmute, augment, regal, exalt] or [transmute, Greater Essence of the Body, exalt]; Greater/Perfect orbs as greater_exalt, perfect_chaos; annul removes one random mod; essences by in-game name, key or short form (greater body)"`
 	StartRarity string         `json:"start_rarity,omitempty" jsonschema:"normal (default), magic or rare"`
 	StartMods   []string       `json:"start_mods,omitempty" jsonschema:"mod ids already on the item, from mod_pool"`
 	Iterations  int            `json:"iterations,omitempty" jsonschema:"Monte Carlo runs when needed (default 200000, max 2000000)"`
@@ -490,7 +490,7 @@ func keys(cs []*craft.Currency) []string {
 
 type simIn struct {
 	craftIn
-	Spam    string `json:"spam,omitempty" jsonschema:"orb (or essence) to repeat after steps until the targets hit, e.g. chaos or greater_chaos"`
+	Spam    string `json:"spam,omitempty" jsonschema:"orb (or essence) to repeat after steps until the targets hit, e.g. chaos or greater_chaos; annul cannot be spammed (it only removes mods)"`
 	MaxSpam int    `json:"max_spam,omitempty" jsonschema:"give up after this many spam uses (default 20000)"`
 }
 
@@ -755,7 +755,7 @@ Workflow: find_base -> mod_pool (get exact type names, tiers, mod ids) -> chance
 Targets use the mod "type" from mod_pool plus min_tier (1 = best tier). Mod text and names are English.
 PoE2 data has NO real spawn weights: results use estimated weights unless the user's weights.json overrides them. Always tell the user the result is an estimate and show meta.data_version.
 Item properties that add mod tags (influence-like, e.g. Marksman in 0.5) go in extra_tags, e.g. ["marksman"].
-Orbs: transmute, augment, regal, exalt, chaos (removes one random mod, adds one), alchemy, each with greater_/perfect_ variants (minimum modifier level).
+Orbs: transmute, augment, regal, exalt, chaos (removes one random mod, adds one), alchemy, each with greater_/perfect_ variants (minimum modifier level); annul (Orb of Annulment: removes one random mod from a magic or rare item, rarity unchanged, no greater_/perfect_ variants, cannot be used as spam; use it as a step with targets = the mods to keep).
 Essences go in steps by in-game name, key or short form ("Greater Essence of the Body", greater_essence_of_the_body, "greater body", "hysteria"). Lesser/normal/Greater: magic -> rare plus a guaranteed mod (add a transmute step first). Perfect and corrupted (Hysteria etc.): on a rare, remove a random mod and add a guaranteed mod. Call the essences tool to see which essences work on a base and which mod they add.
 An essence whose mod group is already on the item is blocked: see essence_blocked_probability and stop_reasons. The essence table is hand-collected; tell the user, and mention essence_assumptions.
 Chaos spam and other repeat-until-hit crafts: simulate or expected_cost with spam=chaos.`

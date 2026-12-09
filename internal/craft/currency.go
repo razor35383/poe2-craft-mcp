@@ -17,6 +17,7 @@ const (
 	kAlchemy
 	kEssence        // magic -> rare plus a guaranteed mod
 	kPerfectEssence // rare: remove a random mod, add a guaranteed mod
+	kAnnul          // magic or rare: remove a random mod, rarity unchanged
 )
 
 // Currency is one crafting orb.
@@ -42,7 +43,7 @@ func (c *Currency) Kind() string {
 		return "essence"
 	case kPerfectEssence:
 		return "perfect_essence"
-	case kTransmute, kAugment, kRegal, kExalt, kChaos, kAlchemy:
+	case kTransmute, kAugment, kRegal, kExalt, kChaos, kAlchemy, kAnnul:
 	}
 	return "orb"
 }
@@ -70,6 +71,7 @@ var currencies = []*Currency{
 	orb("greater_chaos", "Greater Chaos Orb", 35, kChaos),
 	orb("perfect_chaos", "Perfect Chaos Orb", 50, kChaos),
 	orb("alchemy", "Orb of Alchemy", 0, kAlchemy),
+	orb("annul", "Orb of Annulment", 0, kAnnul),
 }
 
 func orb(key, name string, minLevel int, k kind) *Currency {
@@ -80,7 +82,7 @@ var aliases = map[string]string{
 	"transmutation": "transmute", "trans": "transmute",
 	"aug": "augment", "augmentation": "augment",
 	"exalted": "exalt", "ex": "exalt",
-	"alch": "alchemy",
+	"alch": "alchemy", "annulment": "annul",
 }
 
 // LookupCurrency accepts a key ("greater_exalt"), an in-game name

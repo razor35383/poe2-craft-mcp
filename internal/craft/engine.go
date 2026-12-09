@@ -206,6 +206,14 @@ func precheck(c *Currency, p *Pool, it Item) (Rarity, int, error) {
 			return 0, 0, fmt.Errorf("%s needs a rare item, item is %s; add a regal or alchemy step first", c.Name, it.Rarity)
 		}
 		return Rare, 1, nil
+	case kAnnul:
+		if it.Rarity == Normal {
+			return 0, 0, fmt.Errorf("%s needs a magic or rare item, item is normal; add a transmute step first", c.Name)
+		}
+		if n == 0 {
+			return 0, 0, fmt.Errorf("%s needs an item with modifiers, the %s item has none", c.Name, it.Rarity)
+		}
+		return it.Rarity, 0, nil
 	}
 	return 0, 0, fmt.Errorf("unsupported currency %s", c.Name)
 }
@@ -220,6 +228,9 @@ func (p *Pool) applyExact(c *Currency, it Item, budget int) ([]outcome, error) {
 	}
 	if c.IsEssence() {
 		return p.essenceExact(c, it)
+	}
+	if c.kind == kAnnul {
+		return p.annulExact(c, it)
 	}
 	r, adds, err := precheck(c, p, it)
 	if err != nil {
@@ -270,6 +281,9 @@ func (p *Pool) applySample(c *Currency, it Item, rng *rand.Rand) (Item, error) {
 	}
 	if c.IsEssence() {
 		return p.essenceSample(c, it, rng)
+	}
+	if c.kind == kAnnul {
+		return p.annulSample(c, it, rng)
 	}
 	return p.orbSample(c, it, rng)
 }
@@ -368,6 +382,8 @@ func (p *Pool) slotCheck(start Item, steps []*Currency, ts []resolvedTarget) err
 			r = Magic
 		case kRegal, kAlchemy, kExalt, kChaos, kEssence, kPerfectEssence:
 			r = Rare
+		case kAnnul:
+			// removes a mod, rarity unchanged
 		}
 	}
 	mp, ms := p.limits(r)
@@ -626,6 +642,9 @@ func (p *Pool) Simulate(start Item, steps []*Currency, spam *Currency, maxSpam i
 	}
 	if len(steps) == 0 && spam == nil {
 		return nil, errors.New("no steps and no spam currency given")
+	}
+	if spam != nil && spam.kind == kAnnul {
+		return nil, fmt.Errorf("%s cannot be spammed: it only removes modifiers, so repeating it never adds a target; use annul as a step in chance or expected_cost with targets = the mods to keep", spam.Name)
 	}
 	all := append([]*Currency(nil), steps...)
 	if spam != nil {

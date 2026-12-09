@@ -20,6 +20,8 @@ Claude переводит запрос в параметры, а все веро
 Цели задаются как `{"type": "MovementVelocity", "min_tier": 2}`. Тип берётся из `mod_pool`, а `min_tier` — худший допустимый тир (1 = лучший).
 
 Орбы: `transmute`, `augment`, `regal`, `exalt`, `chaos` (удаляет случайный мод и добавляет новый), `alchemy`, у каждого есть варианты `greater_` и `perfect_`.
+`annul` (Orb of Annulment, алиас `annulment`): удаляет случайный мод с magic или rare предмета, редкость не меняется; вариантов `greater_`/`perfect_` нет. На normal предмете или предмете без модов — ошибка. Спамить его в `simulate`/`expected_cost` нельзя (он только удаляет моды): используйте его шагом, а в целях укажите моды, которые нужно сохранить.
+Допущение: в RePoE у annul только описание «Removes a random modifier from an item»; что он работает на magic и rare и не меняет редкость — из знаний об игре, не из данных. Омены (Sinistral/Dextral Annulment и другие) пока не поддержаны.
 Методы-шорткаты: `transmute`, `transmute_aug`, `trans_aug_regal`, `alchemy`.
 
 ## Эссенции
@@ -96,7 +98,7 @@ Claude Desktop (`claude_desktop_config.json`):
 go test ./...
 ```
 
-Тесты проверяют пул, тиры, transmute/aug, chaos и Greater-орбы на синтетических модах, где ответ считается вручную.
+Тесты проверяют пул, тиры, transmute/aug, chaos, annul и Greater-орбы на синтетических модах, где ответ считается вручную.
 С реальными данными тест запускается так: `$env:POE2_CRAFT_LIVE=1; go test ./internal/craft ./internal/data -run Real -v` (в том числе проверка, что все mod id из таблицы эссенций есть в данных).
 
 ## Вне первой версии
