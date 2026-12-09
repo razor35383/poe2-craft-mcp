@@ -65,8 +65,10 @@ func (a *app) meta() meta {
 		w = fmt.Sprintf("estimated, with %d mod overrides and %d type multipliers from %s",
 			len(a.weights.Mods), len(a.weights.TypeMultipliers), a.weights.Path)
 	}
-	return meta{Game: a.store.Game, DataVersion: a.store.Version,
-		DataFetched: a.store.FetchedAt.Format("2006-01-02 15:04"), Weights: w}
+	return meta{
+		Game: a.store.Game, DataVersion: a.store.Version,
+		DataFetched: a.store.FetchedAt.Format("2006-01-02 15:04"), Weights: w,
+	}
 }
 
 func (a *app) base(s *data.Store, name string) (*data.Base, error) {
@@ -154,8 +156,10 @@ func (a *app) findBase(ctx context.Context, _ *mcp.CallToolRequest, in findBaseI
 			break
 		}
 		p := craft.BuildPool(s, w, b, 100)
-		out.Bases = append(out.Bases, baseOut{Name: b.Name, Class: b.Class, Tags: b.Tags, DropLevel: b.DropLevel,
-			MaxRareP: p.MaxP, MaxRareS: p.MaxS})
+		out.Bases = append(out.Bases, baseOut{
+			Name: b.Name, Class: b.Class, Tags: b.Tags, DropLevel: b.DropLevel,
+			MaxRareP: p.MaxP, MaxRareS: p.MaxS,
+		})
 	}
 	return nil, out, nil
 }
@@ -246,8 +250,10 @@ func (a *app) modPool(ctx context.Context, _ *mcp.CallToolRequest, in modPoolIn)
 			t.Weight += pm.Weight
 		}
 		if pm.Eligible || in.AllTiers {
-			t.Tiers = append(t.Tiers, tierOut{Tier: pm.Tier, ModID: pm.Mod.ID, Level: pm.Mod.Level, Text: pm.Mod.Text,
-				Weight: pm.Weight, Source: pm.Source, Eligible: pm.Eligible})
+			t.Tiers = append(t.Tiers, tierOut{
+				Tier: pm.Tier, ModID: pm.Mod.ID, Level: pm.Mod.Level, Text: pm.Mod.Text,
+				Weight: pm.Weight, Source: pm.Source, Eligible: pm.Eligible,
+			})
 		}
 	}
 	kept := out.Types[:0]
@@ -523,8 +529,10 @@ func (a *app) info(ctx context.Context, _ *mcp.CallToolRequest, _ infoIn) (*mcp.
 	if err != nil {
 		return nil, infoOut{}, err
 	}
-	out := infoOut{Meta: a.meta(), WeightsFile: data.WeightsPath(), Currencies: craft.CurrencyKeys(),
-		Bases: len(s.Bases), ItemMods: len(s.ItemMods)}
+	out := infoOut{
+		Meta: a.meta(), WeightsFile: data.WeightsPath(), Currencies: craft.CurrencyKeys(),
+		Bases: len(s.Bases), ItemMods: len(s.ItemMods),
+	}
 	for m := range craft.Methods {
 		out.Methods = append(out.Methods, m)
 	}
@@ -555,18 +563,30 @@ func main() {
 	}()
 	s := mcp.NewServer(&mcp.Implementation{Name: "poe2-craft-mcp", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
-	mcp.AddTool(s, &mcp.Tool{Name: "data_info",
-		Description: "Data version, weights file location, known orbs and methods, poe.ninja leagues."}, a.info)
-	mcp.AddTool(s, &mcp.Tool{Name: "find_base",
-		Description: "Find PoE2 item bases by (part of) English name: class, tags, drop level, affix limits."}, a.findBase)
-	mcp.AddTool(s, &mcp.Tool{Name: "mod_pool",
-		Description: "Prefixes and suffixes that can roll on a base at an item level: type, tiers (1 = best), mod ids, text, weights and share of the prefix/suffix pool."}, a.modPool)
-	mcp.AddTool(s, &mcp.Tool{Name: "chance",
-		Description: "Probability that one run of orbs (method or steps) ends with all target mods, plus expected attempts. Exact when small, Monte Carlo otherwise."}, a.chance)
-	mcp.AddTool(s, &mcp.Tool{Name: "simulate",
-		Description: "Monte Carlo of a craft strategy: steps, then optionally spam one orb (e.g. chaos) until the targets hit. Returns success rate and orbs used."}, a.simulate)
-	mcp.AddTool(s, &mcp.Tool{Name: "expected_cost",
-		Description: "Expected orbs and total price (exalted, divine, chaos) to reach the targets, with poe.ninja prices. Use spam for repeat-until-hit crafts."}, a.expectedCost)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "data_info",
+		Description: "Data version, weights file location, known orbs and methods, poe.ninja leagues.",
+	}, a.info)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "find_base",
+		Description: "Find PoE2 item bases by (part of) English name: class, tags, drop level, affix limits.",
+	}, a.findBase)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "mod_pool",
+		Description: "Prefixes and suffixes that can roll on a base at an item level: type, tiers (1 = best), mod ids, text, weights and share of the prefix/suffix pool.",
+	}, a.modPool)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "chance",
+		Description: "Probability that one run of orbs (method or steps) ends with all target mods, plus expected attempts. Exact when small, Monte Carlo otherwise.",
+	}, a.chance)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "simulate",
+		Description: "Monte Carlo of a craft strategy: steps, then optionally spam one orb (e.g. chaos) until the targets hit. Returns success rate and orbs used.",
+	}, a.simulate)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "expected_cost",
+		Description: "Expected orbs and total price (exalted, divine, chaos) to reach the targets, with poe.ninja prices. Use spam for repeat-until-hit crafts.",
+	}, a.expectedCost)
 	if err := s.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Fatal(err)
 	}

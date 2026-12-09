@@ -121,8 +121,10 @@ func Parse(modsJSON, basesJSON []byte) (*Store, error) {
 	}
 	s := &Store{Game: Game, Mods: make(map[string]*Mod, len(rm))}
 	for id, r := range rm {
-		m := &Mod{ID: id, Name: r.Name, Domain: r.Domain, GenType: r.GenType, Groups: r.Groups,
-			Type: r.Type, Level: r.Level, Spawn: r.Spawn, EssenceOnly: r.IsEssenceOnly}
+		m := &Mod{
+			ID: id, Name: r.Name, Domain: r.Domain, GenType: r.GenType, Groups: r.Groups,
+			Type: r.Type, Level: r.Level, Spawn: r.Spawn, EssenceOnly: r.IsEssenceOnly,
+		}
 		if r.Text != nil {
 			m.Text = strings.ReplaceAll(*r.Text, "\n", " / ")
 		}

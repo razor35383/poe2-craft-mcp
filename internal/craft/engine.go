@@ -12,6 +12,7 @@ import (
 // Rarity of an item.
 type Rarity int
 
+// Item rarities.
 const (
 	Normal Rarity = iota
 	Magic
@@ -99,6 +100,8 @@ func (it Item) hasGroup(g string) bool {
 
 func (p *Pool) limits(r Rarity) (int, int) {
 	switch r {
+	case Normal:
+		return 0, 0
 	case Magic:
 		return 1, 1
 	case Rare:
@@ -384,95 +387,124 @@ func (p *Pool) Chance(start Item, steps []*Currency, targets []Target, iteration
 	if err := p.slotCheck(start, steps, ts); err != nil {
 		return nil, err
 	}
-	dist := []outcome{{1, start.clone()}}
-	exact := true
-steps:
-	for _, c := range steps {
-		merged := map[string]*outcome{}
-		var order []string
-		for _, o := range dist {
-			outs, err := p.applyExact(c, o.it, maxExactStates)
-			if errors.Is(err, errTooBig) {
-				exact = false
-				break steps
-			}
-			if err != nil {
-				return nil, err
-			}
-			for _, n := range outs {
-				k := n.it.key()
-				if m, ok := merged[k]; ok {
-					m.p += o.p * n.p
-				} else {
-					merged[k] = &outcome{o.p * n.p, n.it}
-					order = append(order, k)
-				}
-			}
-			if len(merged) > maxExactStates {
-				exact = false
-				break
-			}
-		}
-		if !exact {
-			break
-		}
-		dist = dist[:0]
-		for _, k := range order {
-			dist = append(dist, *merged[k])
-		}
+	dist, exact, err := p.exactDist(start, steps)
+	if err != nil {
+		return nil, err
 	}
-	res := &ChanceResult{}
-	per := make([]float64, len(ts))
+	var res *ChanceResult
 	if exact {
-		res.Method = "exact"
-		for _, o := range dist {
-			if satisfied(o.it, ts) {
-				res.Probability += o.p
-			}
-			for i, t := range ts {
-				if hasAny(o.it, t) {
-					per[i] += o.p
-				}
-			}
-		}
-	} else {
-		if iterations <= 0 {
-			iterations = 200_000
-		}
-		rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
-		hits := 0
-		for i := 0; i < iterations; i++ {
-			it := start.clone()
-			for _, c := range steps {
-				if it, err = p.applySample(c, it, rng); err != nil {
-					return nil, err
-				}
-			}
-			if satisfied(it, ts) {
-				hits++
-			}
-			for j, t := range ts {
-				if hasAny(it, t) {
-					per[j]++
-				}
-			}
-		}
-		n := float64(iterations)
-		res.Method = "monte_carlo"
-		res.Iterations = iterations
-		res.Probability = float64(hits) / n
-		res.StdErr = math.Sqrt(res.Probability * (1 - res.Probability) / n)
-		for j := range per {
-			per[j] /= n
-		}
+		res = exactChance(dist, ts)
+	} else if res, err = p.monteCarloChance(start, steps, ts, iterations, seed); err != nil {
+		return nil, err
 	}
 	if res.Probability > 0 {
 		res.ExpectedAttempts = 1 / res.Probability
 	}
-	for i, t := range ts {
-		res.PerTarget = append(res.PerTarget, TargetProb{Target: t.Target, Probability: per[i]})
-	}
 	return res, nil
+}
+
+// exactDist enumerates every outcome of the steps. ok is false when the
+// outcome tree outgrows maxExactStates.
+func (p *Pool) exactDist(start Item, steps []*Currency) (dist []outcome, ok bool, err error) {
+	dist = []outcome{{1, start.clone()}}
+	for _, c := range steps {
+		if dist, ok, err = p.exactStep(c, dist); err != nil || !ok {
+			return nil, ok, err
+		}
+	}
+	return dist, true, nil
+}
+
+// exactStep applies c to every outcome in dist and merges equal items,
+// keeping first-seen order so sums are reproducible.
+func (p *Pool) exactStep(c *Currency, dist []outcome) ([]outcome, bool, error) {
+	index := map[string]int{}
+	var out []outcome
+	for _, o := range dist {
+		outs, err := p.applyExact(c, o.it, maxExactStates)
+		if errors.Is(err, errTooBig) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		for _, n := range outs {
+			k := n.it.key()
+			if i, ok := index[k]; ok {
+				out[i].p += o.p * n.p
+			} else {
+				index[k] = len(out)
+				out = append(out, outcome{o.p * n.p, n.it})
+			}
+		}
+		if len(out) > maxExactStates {
+			return nil, false, nil
+		}
+	}
+	return out, true, nil
+}
+
+func exactChance(dist []outcome, ts []resolvedTarget) *ChanceResult {
+	res := &ChanceResult{Method: "exact"}
+	per := make([]float64, len(ts))
+	for _, o := range dist {
+		if satisfied(o.it, ts) {
+			res.Probability += o.p
+		}
+		for i, t := range ts {
+			if hasAny(o.it, t) {
+				per[i] += o.p
+			}
+		}
+	}
+	res.PerTarget = perTarget(ts, per)
+	return res
+}
+
+func (p *Pool) monteCarloChance(start Item, steps []*Currency, ts []resolvedTarget, iterations int, seed uint64) (*ChanceResult, error) {
+	if iterations <= 0 {
+		iterations = 200_000
+	}
+	rng := newRNG(seed)
+	per := make([]float64, len(ts))
+	hits := 0
+	for i := 0; i < iterations; i++ {
+		it := start.clone()
+		var err error
+		for _, c := range steps {
+			if it, err = p.applySample(c, it, rng); err != nil {
+				return nil, err
+			}
+		}
+		if satisfied(it, ts) {
+			hits++
+		}
+		for j, t := range ts {
+			if hasAny(it, t) {
+				per[j]++
+			}
+		}
+	}
+	n := float64(iterations)
+	res := &ChanceResult{Method: "monte_carlo", Iterations: iterations, Probability: float64(hits) / n}
+	res.StdErr = math.Sqrt(res.Probability * (1 - res.Probability) / n)
+	for j := range per {
+		per[j] /= n
+	}
+	res.PerTarget = perTarget(ts, per)
+	return res, nil
+}
+
+func perTarget(ts []resolvedTarget, per []float64) []TargetProb {
+	out := make([]TargetProb, 0, len(ts))
+	for i, t := range ts {
+		out = append(out, TargetProb{Target: t.Target, Probability: per[i]})
+	}
+	return out
+}
+
+func newRNG(seed uint64) *rand.Rand {
+	return rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 }
 
 // SimResult summarises a Monte Carlo run of a strategy.
@@ -518,50 +550,68 @@ func (p *Pool) Simulate(start Item, steps []*Currency, spam *Currency, maxSpam i
 	if spam != nil && maxSpam <= 0 {
 		maxSpam = 20_000
 	}
-	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	rng := newRNG(seed)
 	used := map[string]float64{}
 	fails := map[string]int{}
 	var spamHits []int
 	hits := 0
 	for i := 0; i < iterations; i++ {
-		it := start.clone()
-		ok := satisfied(it, ts)
-		for _, c := range steps {
-			if ok {
-				break
-			}
-			if it, err = p.applySample(c, it, rng); err != nil {
-				return nil, err
-			}
-			used[c.Key]++
-			ok = satisfied(it, ts)
+		ok, spamUses, err := p.simulateRun(start, steps, spam, maxSpam, ts, rng, used)
+		if err != nil {
+			return nil, err
 		}
-		if !ok && spam != nil {
-			n := 0
-			for ; n < maxSpam && !ok; n++ {
-				if it, err = p.applySample(spam, it, rng); err != nil {
-					return nil, err
-				}
-				used[spam.Key]++
-				ok = satisfied(it, ts)
-			}
-			if ok {
-				spamHits = append(spamHits, n)
-			} else {
-				fails["spam limit reached"]++
-			}
-		} else if !ok {
+		switch {
+		case ok && spam != nil:
+			spamHits = append(spamHits, spamUses)
+		case !ok && spam != nil:
+			fails["spam limit reached"]++
+		case !ok:
 			fails["steps finished without all targets"]++
-		} else if spam != nil {
-			spamHits = append(spamHits, 0)
 		}
 		if ok {
 			hits++
 		}
 	}
+	return simSummary(iterations, seed, hits, used, fails, spamHits), nil
+}
+
+// simulateRun plays one run and adds the orbs it used to used. It reports
+// whether the targets were reached and how many spam uses that took (0 when
+// the steps alone reached them).
+func (p *Pool) simulateRun(start Item, steps []*Currency, spam *Currency, maxSpam int, ts []resolvedTarget, rng *rand.Rand, used map[string]float64) (bool, int, error) {
+	it := start.clone()
+	ok := satisfied(it, ts)
+	var err error
+	for _, c := range steps {
+		if ok {
+			break
+		}
+		if it, err = p.applySample(c, it, rng); err != nil {
+			return false, 0, err
+		}
+		used[c.Key]++
+		ok = satisfied(it, ts)
+	}
+	if ok || spam == nil {
+		return ok, 0, nil
+	}
+	n := 0
+	for ; n < maxSpam && !ok; n++ {
+		if it, err = p.applySample(spam, it, rng); err != nil {
+			return false, 0, err
+		}
+		used[spam.Key]++
+		ok = satisfied(it, ts)
+	}
+	return ok, n, nil
+}
+
+func simSummary(iterations int, seed uint64, hits int, used map[string]float64, fails map[string]int, spamHits []int) *SimResult {
 	n := float64(iterations)
-	res := &SimResult{Iterations: iterations, Seed: seed, SuccessRate: float64(hits) / n,
-		AvgUsed: map[string]float64{}, UsedPerHit: map[string]float64{}}
+	res := &SimResult{
+		Iterations: iterations, Seed: seed, SuccessRate: float64(hits) / n,
+		AvgUsed: map[string]float64{}, UsedPerHit: map[string]float64{},
+	}
 	for k, v := range used {
 		res.AvgUsed[k] = v / n
 		if hits > 0 {
@@ -577,8 +627,10 @@ func (p *Pool) Simulate(start Item, steps []*Currency, spam *Currency, maxSpam i
 		for _, v := range spamHits {
 			sum += v
 		}
-		res.SpamOnHit = &Spread{Mean: float64(sum) / float64(len(spamHits)),
-			P50: spamHits[len(spamHits)/2], P90: spamHits[len(spamHits)*9/10], Max: spamHits[len(spamHits)-1]}
+		res.SpamOnHit = &Spread{
+			Mean: float64(sum) / float64(len(spamHits)),
+			P50:  spamHits[len(spamHits)/2], P90: spamHits[len(spamHits)*9/10], Max: spamHits[len(spamHits)-1],
+		}
 	}
-	return res, nil
+	return res
 }

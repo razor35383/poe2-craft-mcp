@@ -91,9 +91,9 @@ func get(ctx context.Context, path string, q url.Values) ([]byte, time.Time, err
 		if len(ce.Body) > 0 {
 			return ce.Body, st.ModTime(), nil
 		}
-		return nil, time.Time{}, err
+		return nil, time.Time{}, fmt.Errorf("poe.ninja %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	now := time.Now()
 	switch resp.StatusCode {
 	case http.StatusNotModified:
@@ -102,7 +102,7 @@ func get(ctx context.Context, path string, q url.Values) ([]byte, time.Time, err
 	case http.StatusOK:
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
-			return nil, time.Time{}, err
+			return nil, time.Time{}, fmt.Errorf("poe.ninja %s: read body: %w", path, err)
 		}
 		if !json.Valid(body) {
 			return nil, time.Time{}, fmt.Errorf("poe.ninja %s: response is not JSON", path)
@@ -186,8 +186,10 @@ func (c *Client) Currency(ctx context.Context, league string) (*Table, error) {
 	for _, it := range ov.Items {
 		names[it.ID] = it.Name
 	}
-	t := &Table{League: league, FetchedAt: fetched, Divine: map[string]float64{},
-		ExPerDiv: ov.Core.Rates["exalted"], ChaosPerDiv: ov.Core.Rates["chaos"]}
+	t := &Table{
+		League: league, FetchedAt: fetched, Divine: map[string]float64{},
+		ExPerDiv: ov.Core.Rates["exalted"], ChaosPerDiv: ov.Core.Rates["chaos"],
+	}
 	for _, l := range ov.Lines {
 		if n, ok := names[l.ID]; ok && l.PrimaryValue > 0 {
 			t.Divine[strings.ToLower(n)] = l.PrimaryValue

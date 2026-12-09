@@ -60,7 +60,7 @@ func LoadWeights(path string) (*Weights, error) {
 		return w, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read weights file: %w", err)
 	}
 	var f Weights
 	if err := json.Unmarshal(b, &f); err != nil {

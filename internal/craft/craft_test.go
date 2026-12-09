@@ -26,8 +26,10 @@ func testPool(t *testing.T, ilvl int) *Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &data.Weights{Brackets: []data.Bracket{{MinLevel: 0, Weight: 1}},
-		Mods: map[string]float64{"A1": 100, "A2": 100, "B1": 200, "C1": 100}}
+	w := &data.Weights{
+		Brackets: []data.Bracket{{MinLevel: 0, Weight: 1}},
+		Mods:     map[string]float64{"A1": 100, "A2": 100, "B1": 200, "C1": 100},
+	}
 	return BuildPool(s, w, s.FindBases("test boots")[0], ilvl)
 }
 
