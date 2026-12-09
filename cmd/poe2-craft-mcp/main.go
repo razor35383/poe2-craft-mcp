@@ -91,6 +91,32 @@ func (a *app) base(s *data.Store, name string) (*data.Base, error) {
 	return bs[0], nil
 }
 
+// withTags returns a copy of b with extra tags (e.g. an influence such as
+// marksman), checking each tag is one some item mod spawns on.
+func withTags(s *data.Store, b *data.Base, extra []string) (*data.Base, error) {
+	if len(extra) == 0 {
+		return b, nil
+	}
+	known := map[string]bool{}
+	for _, m := range s.ItemMods {
+		for _, tw := range m.Spawn {
+			if tw.Weight > 0 {
+				known[tw.Tag] = true
+			}
+		}
+	}
+	c := *b
+	c.Tags = append([]string(nil), b.Tags...)
+	for _, t := range extra {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if !known[t] {
+			return nil, fmt.Errorf("no item mod spawns on tag %q", t)
+		}
+		c.Tags = append(c.Tags, t)
+	}
+	return &c, nil
+}
+
 // ---- find_base -------------------------------------------------------------
 
 type findBaseIn struct {
@@ -137,11 +163,12 @@ func (a *app) findBase(ctx context.Context, _ *mcp.CallToolRequest, in findBaseI
 // ---- mod_pool --------------------------------------------------------------
 
 type modPoolIn struct {
-	Base       string `json:"base" jsonschema:"exact base type name"`
-	ILvl       int    `json:"ilvl" jsonschema:"item level"`
-	Generation string `json:"generation,omitempty" jsonschema:"prefix or suffix; omit for both"`
-	Search     string `json:"search,omitempty" jsonschema:"only types whose name or text contains this (English), e.g. movement or life"`
-	AllTiers   bool   `json:"all_tiers,omitempty" jsonschema:"also list tiers above the item level"`
+	Base       string   `json:"base" jsonschema:"exact base type name"`
+	ILvl       int      `json:"ilvl" jsonschema:"item level"`
+	Generation string   `json:"generation,omitempty" jsonschema:"prefix or suffix; omit for both"`
+	Search     string   `json:"search,omitempty" jsonschema:"only types whose name or text contains this (English), e.g. movement or life"`
+	AllTiers   bool     `json:"all_tiers,omitempty" jsonschema:"also list tiers above the item level"`
+	ExtraTags  []string `json:"extra_tags,omitempty" jsonschema:"tags the item has on top of its base, from properties like influences, e.g. [marksman]"`
 }
 
 type tierOut struct {
@@ -179,6 +206,9 @@ func (a *app) modPool(ctx context.Context, _ *mcp.CallToolRequest, in modPoolIn)
 	}
 	b, err := a.base(s, in.Base)
 	if err != nil {
+		return nil, modPoolOut{}, err
+	}
+	if b, err = withTags(s, b, in.ExtraTags); err != nil {
 		return nil, modPoolOut{}, err
 	}
 	if in.ILvl <= 0 {
@@ -253,6 +283,7 @@ type craftIn struct {
 	StartMods   []string       `json:"start_mods,omitempty" jsonschema:"mod ids already on the item, from mod_pool"`
 	Iterations  int            `json:"iterations,omitempty" jsonschema:"Monte Carlo runs when needed (default 200000, max 2000000)"`
 	Seed        uint64         `json:"seed,omitempty" jsonschema:"random seed (default 1), for repeatable results"`
+	ExtraTags   []string       `json:"extra_tags,omitempty" jsonschema:"tags the item has on top of its base, from properties like influences, e.g. [marksman]"`
 }
 
 func (a *app) prepare(ctx context.Context, in craftIn, needSteps bool) (*craft.Pool, craft.Item, []*craft.Currency, error) {
@@ -262,6 +293,9 @@ func (a *app) prepare(ctx context.Context, in craftIn, needSteps bool) (*craft.P
 	}
 	b, err := a.base(s, in.Base)
 	if err != nil {
+		return nil, craft.Item{}, nil, err
+	}
+	if b, err = withTags(s, b, in.ExtraTags); err != nil {
 		return nil, craft.Item{}, nil, err
 	}
 	if in.ILvl <= 0 {
@@ -507,6 +541,7 @@ const instructions = `Path of Exile 2 crafting calculator. Every number comes fr
 Workflow: find_base -> mod_pool (get exact type names, tiers, mod ids) -> chance / simulate / expected_cost.
 Targets use the mod "type" from mod_pool plus min_tier (1 = best tier). Mod text and names are English.
 PoE2 data has NO real spawn weights: results use estimated weights unless the user's weights.json overrides them. Always tell the user the result is an estimate and show meta.data_version.
+Item properties that add mod tags (influence-like, e.g. Marksman in 0.5) go in extra_tags, e.g. ["marksman"].
 Orbs: transmute, augment, regal, exalt, chaos (removes one random mod, adds one), alchemy, each with greater_/perfect_ variants (minimum modifier level).
 Chaos spam and other repeat-until-hit crafts: simulate or expected_cost with spam=chaos.`
 
